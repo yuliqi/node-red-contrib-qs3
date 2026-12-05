@@ -129,7 +129,7 @@
             return /^\d+$/.test(String(value).trim()) && Number(value) >= 1 && Number(value) <= maximum;
         }
 
-        function signingDefinition({ operations, defaultOperation, paletteLabel, icon, category }) {
+        function signingEditor(operations, defaultOperation, paletteLabel) {
             const fields = Object.fromEntries(Object.entries(signingFields)
                 .filter(([, modes]) => modes.some(mode => operations.includes(mode))));
             const defaults = {
@@ -142,12 +142,7 @@
                 defaults.operation = { value: defaultOperation, required: true, validate: value => operations.includes(value) };
             }
             return {
-                category,
-                color: "#E7B069",
                 defaults,
-                inputs: 1,
-                outputs: 1,
-                icon,
                 oneditprepare: function () {
                     prepareParameterEditor(fields, defaultOperation);
                 },
@@ -163,6 +158,7 @@
             };
         }
 
+        // The Flow Library reads literal registration and defaults objects without running this script.
         RED.nodes.registerType("qs3-config", {
             category: "config",
             defaults: {
@@ -180,7 +176,14 @@
                 forcePathStyle: { value: undefined },
                 bucket: { value: "" },
                 // Retain legacy markers through editor import/export so the runtime can reject them.
-                ...Object.fromEntries(legacyConnectionFields.map(field => [field, { value: undefined }]))
+                configname: { value: undefined },
+                regionType: { value: undefined },
+                endpointType: { value: undefined },
+                forcepathstyle: { value: undefined },
+                skiptlsverify: { value: undefined },
+                useIamRole: { value: undefined },
+                accessKeyIdType: { value: undefined },
+                secretAccessKeyType: { value: undefined }
             },
             credentials: {
                 accessKeyId: { type: "text" },
@@ -212,6 +215,7 @@
             }
         });
 
+        const s3Defaults = parameterDefaults(s3Fields, "ListBuckets");
         RED.nodes.registerType("qs3-s3", {
             category: "storage",
             color: "#E7B069",
@@ -219,7 +223,20 @@
                 name: { value: "" },
                 connection: { value: "", type: "qs3-config", required: true },
                 operation: { value: "ListBuckets", required: true, validate: RED.validators.regex(operationNamePattern) },
-                ...parameterDefaults(s3Fields, "ListBuckets")
+                bucketType: s3Defaults.bucketType,
+                bucket: s3Defaults.bucket,
+                keyType: s3Defaults.keyType,
+                key: s3Defaults.key,
+                prefixType: s3Defaults.prefixType,
+                prefix: s3Defaults.prefix,
+                contentTypeType: s3Defaults.contentTypeType,
+                contentType: s3Defaults.contentType,
+                copySourceType: s3Defaults.copySourceType,
+                copySource: s3Defaults.copySource,
+                uploadIdType: s3Defaults.uploadIdType,
+                uploadId: s3Defaults.uploadId,
+                partNumberType: s3Defaults.partNumberType,
+                partNumber: s3Defaults.partNumber
             },
             inputs: 1,
             outputs: 1,
@@ -238,27 +255,85 @@
             }
         });
 
-        RED.nodes.registerType("qs3-presign", signingDefinition({
-            operations: signingOperations,
-            defaultOperation: "PutObject",
-            paletteLabel: "presign",
+        const presign = signingEditor(signingOperations, "PutObject", "presign");
+        const presignDefaults = presign.defaults;
+        RED.nodes.registerType("qs3-presign", {
+            category: "storage",
+            color: "#E7B069",
+            defaults: {
+                name: presignDefaults.name,
+                connection: presignDefaults.connection,
+                expiresIn: presignDefaults.expiresIn,
+                bucketType: presignDefaults.bucketType,
+                bucket: presignDefaults.bucket,
+                keyType: presignDefaults.keyType,
+                key: presignDefaults.key,
+                contentTypeType: presignDefaults.contentTypeType,
+                contentType: presignDefaults.contentType,
+                uploadIdType: presignDefaults.uploadIdType,
+                uploadId: presignDefaults.uploadId,
+                partNumberType: presignDefaults.partNumberType,
+                partNumber: presignDefaults.partNumber,
+                operation: presignDefaults.operation
+            },
+            inputs: 1,
+            outputs: 1,
             icon: "font-awesome/fa-link",
-            category: "storage"
-        }));
-        RED.nodes.registerType("qs3-presign-upload", signingDefinition({
-            operations: uploadSigningOperations,
-            defaultOperation: "PutObject",
-            paletteLabel: "presignUpload",
+            oneditprepare: presign.oneditprepare,
+            paletteLabel: presign.paletteLabel,
+            label: presign.label
+        });
+
+        const presignUpload = signingEditor(uploadSigningOperations, "PutObject", "presignUpload");
+        const presignUploadDefaults = presignUpload.defaults;
+        RED.nodes.registerType("qs3-presign-upload", {
+            category: "deprecated",
+            color: "#E7B069",
+            defaults: {
+                name: presignUploadDefaults.name,
+                connection: presignUploadDefaults.connection,
+                expiresIn: presignUploadDefaults.expiresIn,
+                bucketType: presignUploadDefaults.bucketType,
+                bucket: presignUploadDefaults.bucket,
+                keyType: presignUploadDefaults.keyType,
+                key: presignUploadDefaults.key,
+                contentTypeType: presignUploadDefaults.contentTypeType,
+                contentType: presignUploadDefaults.contentType,
+                uploadIdType: presignUploadDefaults.uploadIdType,
+                uploadId: presignUploadDefaults.uploadId,
+                partNumberType: presignUploadDefaults.partNumberType,
+                partNumber: presignUploadDefaults.partNumber,
+                operation: presignUploadDefaults.operation
+            },
+            inputs: 1,
+            outputs: 1,
             icon: "font-awesome/fa-cloud-upload",
-            category: "deprecated"
-        }));
-        RED.nodes.registerType("qs3-presign-download", signingDefinition({
-            operations: ["GetObject"],
-            defaultOperation: "GetObject",
-            paletteLabel: "presignDownload",
+            oneditprepare: presignUpload.oneditprepare,
+            paletteLabel: presignUpload.paletteLabel,
+            label: presignUpload.label
+        });
+
+        const presignDownload = signingEditor(["GetObject"], "GetObject", "presignDownload");
+        const presignDownloadDefaults = presignDownload.defaults;
+        RED.nodes.registerType("qs3-presign-download", {
+            category: "deprecated",
+            color: "#E7B069",
+            defaults: {
+                name: presignDownloadDefaults.name,
+                connection: presignDownloadDefaults.connection,
+                expiresIn: presignDownloadDefaults.expiresIn,
+                bucketType: presignDownloadDefaults.bucketType,
+                bucket: presignDownloadDefaults.bucket,
+                keyType: presignDownloadDefaults.keyType,
+                key: presignDownloadDefaults.key
+            },
+            inputs: 1,
+            outputs: 1,
             icon: "font-awesome/fa-cloud-download",
-            category: "deprecated"
-        }));
+            oneditprepare: presignDownload.oneditprepare,
+            paletteLabel: presignDownload.paletteLabel,
+            label: presignDownload.label
+        });
     }());
 </script>
 

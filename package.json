@@ -1,6 +1,6 @@
 {
   "name": "@yuliqi/node-red-contrib-qs3",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Node-RED nodes for S3 operations, presigned downloads, and direct single-part and multipart uploads.",
   "license": "ISC",
   "author": "qiqi <qiqi@qiqid.com>",
