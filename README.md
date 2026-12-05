@@ -7,10 +7,8 @@ Node-RED 的 S3 操作和预签名节点。支持 AWS S3 和可配置的 S3 兼�
 需要 Node.js 22+ 和 Node-RED 4.x 或 5.x。Node-RED 5.x 自身要求 Node.js 22.9+。在 Node-RED 的“管理面板”中搜索 `@yuliqi/node-red-contrib-qs3`，或在 Node-RED 用户目录（通常为 `~/.node-red`）执行以下命令，然后重启 Node-RED。
 
 ```sh
-npm install @yuliqi/node-red-contrib-qs3@2.0.1
+npm install @yuliqi/node-red-contrib-qs3
 ```
-
-验证本地制品时，使用 `npm install /path/to/yuliqi-node-red-contrib-qs3-2.0.1.tgz` 安装。
 
 1. 导入 **QS3 basic upload and download** 示例，为 `qs3-config` 设置 S3 API 地址、区域、凭据及一个可写测试 Bucket。使用 RustFS IP 地址或未设置存储桶子域名时，选择 **Path-style**。
 2. 点击 **Upload text**。Inject 把字符串交给 `qs3-s3` 的 `PutObject`，节点从表单读取 Key，从连接读取 Bucket。Debug 显示上传结果。
