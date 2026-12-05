@@ -1,6 +1,6 @@
 {
   "name": "@yuliqi/node-red-contrib-qs3",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Node-RED nodes for S3 operations, presigned downloads, and direct single-part and multipart uploads.",
   "license": "ISC",
   "author": "qiqi <qiqi@qiqid.com>",
@@ -12,11 +12,21 @@
   "publishConfig": {
     "access": "public"
   },
-  "keywords": ["node-red", "aws-s3", "s3", "rustfs", "presigned-url", "multipart-upload"],
+  "keywords": [
+    "node-red",
+    "aws-s3",
+    "s3",
+    "rustfs",
+    "presigned-url",
+    "multipart-upload"
+  ],
   "engines": {
     "node": ">=22"
   },
-  "files": ["nodes", "examples"],
+  "files": [
+    "nodes",
+    "examples"
+  ],
   "scripts": {
     "test": "node --test test/qs3.test.js",
     "test:rustfs": "node --test test/rustfs.acceptance.js"
