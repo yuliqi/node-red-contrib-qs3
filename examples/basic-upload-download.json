@@ -1,0 +1,176 @@
+[
+  {
+    "id": "qs3-basic-tab",
+    "type": "tab",
+    "label": "QS3 basic upload and download",
+    "disabled": false,
+    "info": "Set the S3 API address, credentials and Default bucket in the demo connection. Set a Signing endpoint if the client uses a different address. Deploy, click Upload text, then click Read uploaded text or Sign download. The Debug sidebar shows the upload response, downloaded Buffer, or a temporary GET URL."
+  },
+  {
+    "id": "qs3-basic-config",
+    "type": "qs3-config",
+    "name": "RustFS demo",
+    "region": "us-east-1",
+    "endpoint": "https://s3.example.invalid",
+    "presignEndpoint": "",
+    "addressingStyle": "path",
+    "bucket": "qs3-demo"
+  },
+  {
+    "id": "qs3-basic-put-inject",
+    "type": "inject",
+    "z": "qs3-basic-tab",
+    "name": "Upload text",
+    "props": [
+      {
+        "p": "payload",
+        "v": "Hello from QS3!\n",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "x": 180,
+    "y": 80,
+    "wires": [
+      [
+        "qs3-basic-put"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-basic-put",
+    "type": "qs3-s3",
+    "z": "qs3-basic-tab",
+    "name": "",
+    "connection": "qs3-basic-config",
+    "operation": "PutObject",
+    "key": "qs3-demo/basic.txt",
+    "keyType": "str",
+    "contentType": "text/plain",
+    "contentTypeType": "str",
+    "x": 430,
+    "y": 80,
+    "wires": [
+      [
+        "qs3-basic-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-basic-get-inject",
+    "type": "inject",
+    "z": "qs3-basic-tab",
+    "name": "Read uploaded text",
+    "props": [],
+    "repeat": "",
+    "once": false,
+    "x": 180,
+    "y": 140,
+    "wires": [
+      [
+        "qs3-basic-get"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-basic-get",
+    "type": "qs3-s3",
+    "z": "qs3-basic-tab",
+    "name": "",
+    "connection": "qs3-basic-config",
+    "operation": "GetObject",
+    "key": "qs3-demo/basic.txt",
+    "keyType": "str",
+    "x": 430,
+    "y": 140,
+    "wires": [
+      [
+        "qs3-basic-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-basic-sign-inject",
+    "type": "inject",
+    "z": "qs3-basic-tab",
+    "name": "Sign download",
+    "props": [],
+    "repeat": "",
+    "once": false,
+    "x": 180,
+    "y": 200,
+    "wires": [
+      [
+        "qs3-basic-sign"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-basic-sign",
+    "type": "qs3-presign",
+    "z": "qs3-basic-tab",
+    "name": "",
+    "connection": "qs3-basic-config",
+    "operation": "GetObject",
+    "expiresIn": 900,
+    "key": "qs3-demo/basic.txt",
+    "keyType": "str",
+    "x": 430,
+    "y": 200,
+    "wires": [
+      [
+        "qs3-basic-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-basic-result",
+    "type": "debug",
+    "z": "qs3-basic-tab",
+    "name": "Result",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 680,
+    "y": 140,
+    "wires": []
+  },
+  {
+    "id": "qs3-basic-catch",
+    "type": "catch",
+    "z": "qs3-basic-tab",
+    "name": "",
+    "scope": [
+      "qs3-basic-put",
+      "qs3-basic-get",
+      "qs3-basic-sign"
+    ],
+    "uncaught": false,
+    "x": 430,
+    "y": 260,
+    "wires": [
+      [
+        "qs3-basic-error"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-basic-error",
+    "type": "debug",
+    "z": "qs3-basic-tab",
+    "name": "Error",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "error",
+    "targetType": "msg",
+    "x": 680,
+    "y": 260,
+    "wires": []
+  }
+]

@@ -1,0 +1,71 @@
+name: QS3 CI and npm publish
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ["22", "24"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Verify package and lockfile versions
+        run: |
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const { version } = require('./package.json');
+          const lock = require('./package-lock.json');
+          assert.equal(lock.version, version);
+          assert.equal(lock.packages[''].version, version);
+          JS
+      - run: npm ci
+      - run: npm test
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    environment: npm
+    concurrency:
+      group: qs3-npm-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Verify release and publish to npm
+        shell: bash
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const { name, version } = require('./package.json');
+          assert.equal(name, '@yuliqi/node-red-contrib-qs3');
+          assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+          assert.equal(process.env.GITHUB_REF_NAME, 'v' + version);
+          JS
+          mkdir -p dist
+          archive="$(npm pack --ignore-scripts --pack-destination dist)"
+          npm publish "./dist/$archive" --access public --tag latest --ignore-scripts

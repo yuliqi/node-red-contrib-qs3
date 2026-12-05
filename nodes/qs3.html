@@ -1,0 +1,643 @@
+<script type="text/javascript">
+    (function () {
+        function validEndpoint(value) {
+            if (!value || /^\$\{[^}]+\}$/.test(value)) {
+                return true;
+            }
+            try {
+                const url = new URL(value);
+                return ["http:", "https:"].includes(url.protocol) &&
+                    !url.username && !url.password && !url.href.includes("?") && !url.href.includes("#");
+            } catch {
+                return false;
+            }
+        }
+
+        const legacyConnectionFields = [
+            "configname", "regionType", "endpointType", "forcepathstyle", "skiptlsverify",
+            "useIamRole", "accessKeyIdType", "secretAccessKeyType"
+        ];
+        const addressingStyles = ["automatic", "path", "virtual"];
+
+        function isLegacyConnection(node) {
+            return legacyConnectionFields.some(field => node[field] !== undefined);
+        }
+
+        const s3Fields = {
+            bucket: "ListObjectsV2 GetObject HeadObject PutObject CopyObject DeleteObject CreateMultipartUpload UploadPart ListParts CompleteMultipartUpload AbortMultipartUpload".split(" "),
+            key: "GetObject HeadObject PutObject CopyObject DeleteObject CreateMultipartUpload UploadPart ListParts CompleteMultipartUpload AbortMultipartUpload".split(" "),
+            prefix: ["ListObjectsV2"],
+            contentType: ["PutObject", "CreateMultipartUpload"],
+            copySource: ["CopyObject"],
+            uploadId: ["UploadPart", "ListParts", "CompleteMultipartUpload", "AbortMultipartUpload"],
+            partNumber: ["UploadPart"]
+        };
+        const customOperation = "__custom__";
+        const operationNamePattern = /^[A-Z][A-Za-z0-9]+$/;
+
+        const uploadSigningOperations = ["PutObject", "UploadPart"];
+        const signingOperations = ["GetObject", ...uploadSigningOperations];
+        const signingFields = {
+            bucket: signingOperations,
+            key: signingOperations,
+            contentType: ["PutObject"],
+            uploadId: ["UploadPart"],
+            partNumber: ["UploadPart"]
+        };
+
+        const signingLabels = {
+            GetObject: "presignGet",
+            PutObject: "presignObject",
+            UploadPart: "presignPart"
+        };
+
+        function parameterDefaults(fields, defaultOperation) {
+            const defaults = {};
+            for (const [field, operations] of Object.entries(fields)) {
+                const type = field === "partNumber" ? "num" : "str";
+                const validate = RED.validators.typedInput({
+                    typeField: field + "Type", allowBlank: true, allowUndefined: true
+                });
+                defaults[field + "Type"] = { value: type };
+                defaults[field] = {
+                    value: "",
+                    validate: function (value, options) {
+                        const operation = $("#node-input-operation").val() || this.operation || defaultOperation;
+                        if (!operations.includes(operation) || value === "" || value === undefined) {
+                            return true;
+                        }
+                        const selectedType = $("#node-input-" + field + "Type").val() || this[field + "Type"] || type;
+                        if (selectedType === "num" && !validInteger(value, 10000)) {
+                            return options ? this._("qs3.errors.invalidPartNumber") : false;
+                        }
+                        return validate.call(this, value, options);
+                    }
+                };
+            }
+            return defaults;
+        }
+
+        function prepareParameterEditor(fields, defaultOperation) {
+            const form = $("form[id=dialog-form]").last();
+            const rows = form.find(".qs3-parameter");
+            rows.each(function () {
+                const row = $(this);
+                const input = row.find("input[type=text]");
+                const type = row.attr("data-qs3-field") === "partNumber" ? "num" : "str";
+                input.typedInput({ default: type, types: [type, "msg"], typeField: row.find("input[type=hidden]") });
+            });
+            const operationInput = form.find("[id=node-input-operation]");
+            function updateRows() {
+                const operation = operationInput.val() || defaultOperation;
+                rows.each(function () {
+                    const row = $(this);
+                    row.toggle(fields[row.attr("data-qs3-field")].includes(operation));
+                });
+            }
+            operationInput.on("input change", updateRows);
+            updateRows();
+        }
+
+        function prepareOperationPicker(operation) {
+            const form = $("form[id=dialog-form]").last();
+            const select = form.find("#qs3-operation-select");
+            const storedOperation = form.find("[id=node-input-operation]");
+            const custom = form.find("#qs3-custom-operation");
+            const customRow = custom.closest(".form-row");
+            const messageTip = form.find(".qs3-operation-message-params");
+            const isListed = select.find("option").toArray().some(option => option.value === operation);
+            select.val(isListed ? operation : customOperation);
+            custom.val(isListed ? "" : operation);
+
+            function updateOperation() {
+                const isCustom = select.val() === customOperation;
+                const value = isCustom ? custom.val().trim() : select.val();
+                const invalid = isCustom && !operationNamePattern.test(value);
+                const hasFormFields = Object.values(s3Fields).some(operations => operations.includes(value));
+                messageTip.toggle(!hasFormFields && value !== "ListBuckets");
+                customRow.toggle(isCustom);
+                custom.toggleClass("input-error", invalid).attr("aria-invalid", String(invalid));
+                storedOperation.val(value).trigger("change");
+            }
+
+            select.on("change", updateOperation);
+            custom.on("input change", updateOperation);
+            updateOperation();
+        }
+
+        function validInteger(value, maximum) {
+            return /^\d+$/.test(String(value).trim()) && Number(value) >= 1 && Number(value) <= maximum;
+        }
+
+        function signingDefinition({ operations, defaultOperation, paletteLabel, icon, category }) {
+            const fields = Object.fromEntries(Object.entries(signingFields)
+                .filter(([, modes]) => modes.some(mode => operations.includes(mode))));
+            const defaults = {
+                name: { value: "" },
+                connection: { value: "", type: "qs3-config", required: true },
+                expiresIn: { value: 900, required: true, validate: value => validInteger(value, 604800) },
+                ...parameterDefaults(fields, defaultOperation)
+            };
+            if (operations.length > 1) {
+                defaults.operation = { value: defaultOperation, required: true, validate: value => operations.includes(value) };
+            }
+            return {
+                category,
+                color: "#E7B069",
+                defaults,
+                inputs: 1,
+                outputs: 1,
+                icon,
+                oneditprepare: function () {
+                    prepareParameterEditor(fields, defaultOperation);
+                },
+                paletteLabel: function () {
+                    return this._("qs3.label." + paletteLabel);
+                },
+                label: function () {
+                    const label = operations.length === 1
+                        ? paletteLabel
+                        : signingLabels[this.operation || defaultOperation] || paletteLabel;
+                    return this.name || this._("qs3.label." + label);
+                }
+            };
+        }
+
+        RED.nodes.registerType("qs3-config", {
+            category: "config",
+            defaults: {
+                name: { value: "" },
+                region: { value: "us-east-1", required: true },
+                endpoint: { value: "", validate: validEndpoint },
+                presignEndpoint: { value: "", validate: validEndpoint },
+                caCertificate: { value: "" },
+                skipTlsVerify: { value: false },
+                addressingStyle: {
+                    value: undefined,
+                    required: true,
+                    validate: value => value === undefined || addressingStyles.includes(value)
+                },
+                forcePathStyle: { value: undefined },
+                bucket: { value: "" },
+                // Retain legacy markers through editor import/export so the runtime can reject them.
+                ...Object.fromEntries(legacyConnectionFields.map(field => [field, { value: undefined }]))
+            },
+            credentials: {
+                accessKeyId: { type: "text" },
+                secretAccessKey: { type: "password" },
+                sessionToken: { type: "password" }
+            },
+            label: function () {
+                if (isLegacyConnection(this)) {
+                    return this._("qs3.label.legacyConnection", { name: this.configname || this.id });
+                }
+                return this.name || this.endpoint || this.region || this._("qs3.label.configuration");
+            },
+            oneditprepare: function () {
+                $("#qs3-legacy-connection").toggle(isLegacyConnection(this));
+                const skipTlsVerify = $("#node-config-input-skipTlsVerify");
+                const caCertificate = $("#node-config-input-caCertificate");
+                skipTlsVerify.prop("checked", this.skipTlsVerify === true || this.skipTlsVerify === "true");
+                function updateTlsFields() {
+                    const skip = skipTlsVerify.prop("checked");
+                    caCertificate.prop("disabled", skip);
+                    $("#qs3-skip-tls-verify-tip").toggle(skip);
+                }
+                skipTlsVerify.on("change", updateTlsFields);
+                updateTlsFields();
+                if (this.addressingStyle === undefined) {
+                    const pathStyle = this.forcePathStyle === true || this.forcePathStyle === "true";
+                    $("#node-config-input-addressingStyle").val(pathStyle ? "path" : "automatic");
+                }
+            }
+        });
+
+        RED.nodes.registerType("qs3-s3", {
+            category: "storage",
+            color: "#E7B069",
+            defaults: {
+                name: { value: "" },
+                connection: { value: "", type: "qs3-config", required: true },
+                operation: { value: "ListBuckets", required: true, validate: RED.validators.regex(operationNamePattern) },
+                ...parameterDefaults(s3Fields, "ListBuckets")
+            },
+            inputs: 1,
+            outputs: 1,
+            icon: "font-awesome/fa-database",
+            oneditprepare: function () {
+                prepareOperationPicker(this.operation ?? "ListBuckets");
+                prepareParameterEditor(s3Fields, "ListBuckets");
+            },
+            paletteLabel: function () {
+                return this._("qs3.label.s3");
+            },
+            label: function () {
+                return this.name || (this.operation
+                    ? this._("qs3.operation." + this.operation, { defaultValue: this.operation })
+                    : this._("qs3.label.s3"));
+            }
+        });
+
+        RED.nodes.registerType("qs3-presign", signingDefinition({
+            operations: signingOperations,
+            defaultOperation: "PutObject",
+            paletteLabel: "presign",
+            icon: "font-awesome/fa-link",
+            category: "storage"
+        }));
+        RED.nodes.registerType("qs3-presign-upload", signingDefinition({
+            operations: uploadSigningOperations,
+            defaultOperation: "PutObject",
+            paletteLabel: "presignUpload",
+            icon: "font-awesome/fa-cloud-upload",
+            category: "deprecated"
+        }));
+        RED.nodes.registerType("qs3-presign-download", signingDefinition({
+            operations: ["GetObject"],
+            defaultOperation: "GetObject",
+            paletteLabel: "presignDownload",
+            icon: "font-awesome/fa-cloud-download",
+            category: "deprecated"
+        }));
+    }());
+</script>
+
+<script type="text/html" data-template-name="qs3-config">
+    <div class="form-tips" id="qs3-legacy-connection" style="display:none" data-i18n="qs3.errors.legacyConnection"></div>
+    <div class="form-row">
+        <label for="node-config-input-name" data-i18n="qs3.label.name"></label>
+        <input type="text" id="node-config-input-name" placeholder="QS3">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-region" data-i18n="qs3.label.region"></label>
+        <input type="text" id="node-config-input-region" placeholder="us-east-1">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-endpoint" data-i18n="qs3.label.endpoint"></label>
+        <input type="text" id="node-config-input-endpoint" data-i18n="[placeholder]qs3.placeholder.endpoint">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-presignEndpoint" data-i18n="qs3.label.presignEndpoint"></label>
+        <input type="text" id="node-config-input-presignEndpoint" data-i18n="[placeholder]qs3.placeholder.presignEndpoint">
+    </div>
+    <div class="form-tips" data-i18n="qs3.tip.endpoints"></div>
+    <div class="form-row">
+        <label for="node-config-input-caCertificate" data-i18n="qs3.label.caCertificate"></label>
+        <textarea id="node-config-input-caCertificate" rows="4" spellcheck="false"
+            style="width:70%; vertical-align:top; font-family:monospace"
+            placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+    </div>
+    <div class="form-tips" data-i18n="qs3.tip.caCertificate"></div>
+    <div class="form-row">
+        <input type="checkbox" id="node-config-input-skipTlsVerify" style="width:auto; vertical-align:middle">
+        <label for="node-config-input-skipTlsVerify" style="width:auto" data-i18n="qs3.label.skipTlsVerify"></label>
+    </div>
+    <div class="form-tips" id="qs3-skip-tls-verify-tip" style="display:none" data-i18n="qs3.tip.skipTlsVerify"></div>
+    <div class="form-row">
+        <label for="node-config-input-addressingStyle"><span data-i18n="qs3.label.addressingStyle"></span> <span aria-hidden="true">*</span></label>
+        <select id="node-config-input-addressingStyle" required>
+            <option value="automatic">Automatic</option>
+            <option value="path">Path-style</option>
+            <option value="virtual">Virtual-hosted</option>
+        </select>
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-bucket" data-i18n="qs3.label.bucket"></label>
+        <input type="text" id="node-config-input-bucket" data-i18n="[placeholder]qs3.placeholder.bucket">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-accessKeyId" data-i18n="qs3.label.accessKeyId"></label>
+        <input type="text" id="node-config-input-accessKeyId" autocomplete="off">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-secretAccessKey" data-i18n="qs3.label.secretAccessKey"></label>
+        <input type="password" id="node-config-input-secretAccessKey" autocomplete="new-password">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-sessionToken" data-i18n="qs3.label.sessionToken"></label>
+        <input type="password" id="node-config-input-sessionToken" autocomplete="new-password" data-i18n="[placeholder]qs3.placeholder.sessionToken">
+    </div>
+    <div class="form-tips" data-i18n="qs3.tip.credentials"></div>
+</script>
+
+<script type="text/html" data-template-name="qs3-s3">
+    <div class="form-row">
+        <label for="node-input-name" data-i18n="qs3.label.name"></label>
+        <input type="text" id="node-input-name">
+    </div>
+    <div class="form-row">
+        <label for="node-input-connection" data-i18n="qs3.label.connection"></label>
+        <input type="text" id="node-input-connection">
+    </div>
+    <div class="form-row">
+        <label for="qs3-operation-select" data-i18n="qs3.label.operation"></label>
+        <select id="qs3-operation-select" required>
+            <optgroup data-i18n="[label]qs3.operationGroup.buckets">
+                <option value="ListBuckets" data-i18n="qs3.operation.ListBuckets"></option>
+                <option value="HeadBucket" data-i18n="qs3.operation.HeadBucket"></option>
+                <option value="GetBucketLocation" data-i18n="qs3.operation.GetBucketLocation"></option>
+                <option value="CreateBucket" data-i18n="qs3.operation.CreateBucket"></option>
+                <option value="DeleteBucket" data-i18n="qs3.operation.DeleteBucket"></option>
+            </optgroup>
+            <optgroup data-i18n="[label]qs3.operationGroup.objects">
+                <option value="ListObjectsV2" data-i18n="qs3.operation.ListObjectsV2"></option>
+                <option value="ListObjectVersions" data-i18n="qs3.operation.ListObjectVersions"></option>
+                <option value="GetObject" data-i18n="qs3.operation.GetObject"></option>
+                <option value="HeadObject" data-i18n="qs3.operation.HeadObject"></option>
+                <option value="PutObject" data-i18n="qs3.operation.PutObject"></option>
+                <option value="CopyObject" data-i18n="qs3.operation.CopyObject"></option>
+                <option value="DeleteObject" data-i18n="qs3.operation.DeleteObject"></option>
+                <option value="DeleteObjects" data-i18n="qs3.operation.DeleteObjects"></option>
+            </optgroup>
+            <optgroup data-i18n="[label]qs3.operationGroup.tags">
+                <option value="GetObjectTagging" data-i18n="qs3.operation.GetObjectTagging"></option>
+                <option value="PutObjectTagging" data-i18n="qs3.operation.PutObjectTagging"></option>
+                <option value="DeleteObjectTagging" data-i18n="qs3.operation.DeleteObjectTagging"></option>
+            </optgroup>
+            <optgroup data-i18n="[label]qs3.operationGroup.multipart">
+                <option value="CreateMultipartUpload" data-i18n="qs3.operation.CreateMultipartUpload"></option>
+                <option value="UploadPart" data-i18n="qs3.operation.UploadPart"></option>
+                <option value="UploadPartCopy" data-i18n="qs3.operation.UploadPartCopy"></option>
+                <option value="ListParts" data-i18n="qs3.operation.ListParts"></option>
+                <option value="ListMultipartUploads" data-i18n="qs3.operation.ListMultipartUploads"></option>
+                <option value="CompleteMultipartUpload" data-i18n="qs3.operation.CompleteMultipartUpload"></option>
+                <option value="AbortMultipartUpload" data-i18n="qs3.operation.AbortMultipartUpload"></option>
+            </optgroup>
+            <option value="__custom__" data-i18n="qs3.label.customOperation"></option>
+        </select>
+        <input type="hidden" id="node-input-operation">
+    </div>
+    <div class="form-row" style="display:none">
+        <label for="qs3-custom-operation" data-i18n="qs3.label.sdkCommand"></label>
+        <input type="text" id="qs3-custom-operation" spellcheck="false" data-i18n="[placeholder]qs3.placeholder.sdkCommand">
+    </div>
+    <div class="form-tips qs3-operation-message-params" style="display:none" data-i18n="qs3.tip.operationMessageParams"></div>
+    <div class="form-row qs3-parameter" data-qs3-field="bucket">
+        <label for="node-input-bucket" data-i18n="qs3.parameter.bucket"></label>
+        <input type="text" id="node-input-bucket" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-bucketType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="key">
+        <label for="node-input-key" data-i18n="qs3.parameter.key"></label>
+        <input type="text" id="node-input-key" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-keyType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="prefix">
+        <label for="node-input-prefix" data-i18n="qs3.parameter.prefix"></label>
+        <input type="text" id="node-input-prefix" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-prefixType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="contentType">
+        <label for="node-input-contentType" data-i18n="qs3.parameter.contentType"></label>
+        <input type="text" id="node-input-contentType" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-contentTypeType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="copySource">
+        <label for="node-input-copySource" data-i18n="qs3.parameter.copySource"></label>
+        <input type="text" id="node-input-copySource" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-copySourceType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="uploadId">
+        <label for="node-input-uploadId" data-i18n="qs3.parameter.uploadId"></label>
+        <input type="text" id="node-input-uploadId" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-uploadIdType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="partNumber">
+        <label for="node-input-partNumber" data-i18n="qs3.parameter.partNumber"></label>
+        <input type="text" id="node-input-partNumber" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-partNumberType">
+    </div>
+    <div class="form-tips" data-i18n="qs3.tip.parameters"></div>
+</script>
+
+<script type="text/html" data-template-name="qs3-presign">
+    <div class="form-row">
+        <label for="node-input-name" data-i18n="qs3.label.name"></label>
+        <input type="text" id="node-input-name">
+    </div>
+    <div class="form-row">
+        <label for="node-input-connection" data-i18n="qs3.label.connection"></label>
+        <input type="text" id="node-input-connection">
+    </div>
+    <div class="form-row">
+        <label for="node-input-operation" data-i18n="qs3.label.signingMode"></label>
+        <select id="node-input-operation" required>
+            <option value="GetObject" data-i18n="qs3.signingMode.GetObject"></option>
+            <option value="PutObject" data-i18n="qs3.signingMode.PutObject"></option>
+            <option value="UploadPart" data-i18n="qs3.signingMode.UploadPart"></option>
+        </select>
+    </div>
+    <div class="form-row">
+        <label for="node-input-expiresIn" data-i18n="qs3.label.expiresIn"></label>
+        <input type="number" id="node-input-expiresIn" min="1" max="604800" step="1">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="bucket">
+        <label for="node-input-bucket" data-i18n="qs3.parameter.bucket"></label>
+        <input type="text" id="node-input-bucket" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-bucketType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="key">
+        <label for="node-input-key" data-i18n="qs3.parameter.key"></label>
+        <input type="text" id="node-input-key" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-keyType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="contentType">
+        <label for="node-input-contentType" data-i18n="qs3.parameter.contentType"></label>
+        <input type="text" id="node-input-contentType" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-contentTypeType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="uploadId">
+        <label for="node-input-uploadId" data-i18n="qs3.parameter.uploadId"></label>
+        <input type="text" id="node-input-uploadId" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-uploadIdType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="partNumber">
+        <label for="node-input-partNumber" data-i18n="qs3.parameter.partNumber"></label>
+        <input type="text" id="node-input-partNumber" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-partNumberType">
+    </div>
+    <div class="form-tips" data-i18n="qs3.tip.parameters"></div>
+</script>
+
+<script type="text/html" data-template-name="qs3-presign-upload">
+    <div class="form-row">
+        <label for="node-input-name" data-i18n="qs3.label.name"></label>
+        <input type="text" id="node-input-name">
+    </div>
+    <div class="form-row">
+        <label for="node-input-connection" data-i18n="qs3.label.connection"></label>
+        <input type="text" id="node-input-connection">
+    </div>
+    <div class="form-row">
+        <label for="node-input-operation" data-i18n="qs3.label.operation"></label>
+        <select id="node-input-operation">
+            <option value="PutObject" data-i18n="qs3.operation.PutObject"></option>
+            <option value="UploadPart" data-i18n="qs3.operation.UploadPart"></option>
+        </select>
+    </div>
+    <div class="form-row">
+        <label for="node-input-expiresIn" data-i18n="qs3.label.expiresIn"></label>
+        <input type="number" id="node-input-expiresIn" min="1" max="604800" step="1">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="bucket">
+        <label for="node-input-bucket" data-i18n="qs3.parameter.bucket"></label>
+        <input type="text" id="node-input-bucket" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-bucketType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="key">
+        <label for="node-input-key" data-i18n="qs3.parameter.key"></label>
+        <input type="text" id="node-input-key" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-keyType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="contentType">
+        <label for="node-input-contentType" data-i18n="qs3.parameter.contentType"></label>
+        <input type="text" id="node-input-contentType" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-contentTypeType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="uploadId">
+        <label for="node-input-uploadId" data-i18n="qs3.parameter.uploadId"></label>
+        <input type="text" id="node-input-uploadId" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-uploadIdType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="partNumber">
+        <label for="node-input-partNumber" data-i18n="qs3.parameter.partNumber"></label>
+        <input type="text" id="node-input-partNumber" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-partNumberType">
+    </div>
+    <div class="form-tips" data-i18n="qs3.tip.parameters"></div>
+</script>
+
+<script type="text/html" data-template-name="qs3-presign-download">
+    <div class="form-row">
+        <label for="node-input-name" data-i18n="qs3.label.name"></label>
+        <input type="text" id="node-input-name">
+    </div>
+    <div class="form-row">
+        <label for="node-input-connection" data-i18n="qs3.label.connection"></label>
+        <input type="text" id="node-input-connection">
+    </div>
+    <div class="form-row">
+        <label for="node-input-expiresIn" data-i18n="qs3.label.expiresIn"></label>
+        <input type="number" id="node-input-expiresIn" min="1" max="604800" step="1">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="bucket">
+        <label for="node-input-bucket" data-i18n="qs3.parameter.bucket"></label>
+        <input type="text" id="node-input-bucket" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-bucketType">
+    </div>
+    <div class="form-row qs3-parameter" data-qs3-field="key">
+        <label for="node-input-key" data-i18n="qs3.parameter.key"></label>
+        <input type="text" id="node-input-key" style="width:70%" spellcheck="false">
+        <input type="hidden" id="node-input-keyType">
+    </div>
+    <div class="form-tips" data-i18n="qs3.tip.parameters"></div>
+</script>
+
+<script type="text/markdown" data-help-name="qs3-config">
+Configures a shared connection for S3 commands and presigned URLs.
+
+### Details
+
+Use the bucket's region. Leave **S3 endpoint** blank for the SDK default or enter the API endpoint of your S3-compatible service.
+
+**Addressing style** applies to both endpoints. **Automatic** uses the SDK rules. **Path-style** puts the bucket in the URL path. **Virtual-hosted** requires a bucket-specific hostname and reports an error if the SDK cannot resolve one.
+
+Set **Signing endpoint** when clients reach the same service through a different address. Leave it blank to use the S3 endpoint. The recipient must use the signed URL as returned.
+
+Set **Default bucket** to reuse a bucket across S3 operations and signing. The message and the operation node's Bucket field take precedence.
+
+For a private HTTPS S3 API, paste the CA certificate in **Private CA certificate (PEM)**. The endpoint hostname must match its server certificate. Clients opening a signed URL use their own trust settings.
+
+**Skip HTTPS certificate verification** is off by default. Enabling it skips certificate and hostname verification for this connection's S3 requests.
+
+Set both credential fields for static keys and add a session token for temporary keys. Leave all credential fields blank to use the AWS SDK credential chain.
+
+### Storage provider examples
+
+Replace the region and bucket with the values from the provider's console. Leave **Signing endpoint** blank when clients can use the same endpoint. For **Virtual-hosted**, enter the service's base endpoint and supply the bucket separately.
+
+- **Amazon S3**. Leave **S3 endpoint** blank, set **Region** to the bucket region (for example, `us-east-1`), and use **Automatic**. The AWS SDK can use its default credential chain. [Amazon S3 endpoints](https://docs.aws.amazon.com/general/latest/gr/s3.html)
+- **Alibaba Cloud OSS**. For China (Hangzhou), set **S3 endpoint** to `https://s3.oss-cn-hangzhou.aliyuncs.com`, **Region** to `cn-hangzhou`, and **Addressing style** to **Virtual-hosted**. Use an OSS AccessKey ID and AccessKey Secret with S3-compatible authentication enabled. Mainland China may require a bucket-bound custom domain for public data access. Check that the generated URL's hostname matches the domain bound to the bucket. [OSS AWS SDK configuration](https://www.alibabacloud.com/help/en/oss/developer-reference/use-aws-sdks-to-access-oss)
+- **Tencent Cloud COS**. For Guangzhou, set **S3 endpoint** to `https://cos.ap-guangzhou.myqcloud.com`, **Region** to `ap-guangzhou`, and use **Virtual-hosted**. Enter the full bucket name with its APPID, such as `examplebucket-1250000000`. Map COS SecretId to **Access key ID** and SecretKey to **Secret access key**. [COS S3 configuration](https://intl.cloud.tencent.com/document/product/436/34688?lang=en)
+- **Cloudflare R2**. Set **S3 endpoint** to `https://ACCOUNT_ID.r2.cloudflarestorage.com`, **Region** to `auto`, and use **Automatic**. Use the R2 S3 API credentials. Presigned URLs use the R2 S3 API domain, so leave **Signing endpoint** blank. [R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
+- **RustFS**. For example, set **S3 endpoint** to `http://rustfs.internal:9000`, **Region** to `us-east-1` unless configured otherwise, and use **Path-style**. For external clients you can set **Signing endpoint** to an HTTPS proxy such as `https://files.example.com` that forwards the original Host, path, and query to the same S3 service. [RustFS S3 configuration](https://docs.rustfs.com/en/administration/protocols/s3)
+</script>
+
+<script type="text/markdown" data-help-name="qs3-s3">
+Runs an AWS SDK v3 S3 operation.
+
+### Inputs
+
+- `s3` (object) AWS command input, such as `Bucket`, `Key` or `Prefix`. Message values override form values. The Bucket then defaults to the connection setting.
+- `payload` (any) Fallback body for `PutObject` and `UploadPart` if `s3.Body` is absent. Node-RED converts it to a Buffer.
+
+### Outputs
+
+- `payload` (object | Buffer) SDK response or the downloaded bytes for `GetObject`.
+- `operation` (string) The configured S3 operation.
+- `s3Metadata` (object) `GetObject` metadata including `ContentType`, `ContentLength`, `LastModified`, `ETag` and `Metadata`.
+
+### Details
+
+Choose an operation from the grouped list. For other operations, select **Custom SDK command** and enter the name without the `Command` suffix. Set common fields to a fixed value or pick a message property. Leave a field blank to supply it in `msg.s3`. Pass nested AWS parameters such as `MultipartUpload.Parts` as objects or arrays. Attach a Catch node to handle validation, SDK and download errors.
+</script>
+
+<script type="text/markdown" data-help-name="qs3-presign">
+Signs a URL for a client to download, upload, or upload one part directly to S3.
+
+### Inputs
+
+- Download (GET) uses `Bucket` and `Key`.
+- Upload object (PUT) also accepts an optional `ContentType`.
+- Upload part (PUT) requires `UploadId` and an integer `PartNumber` (1–10000).
+
+Supply values in `msg.s3` or use fixed values or message paths in the form. The message takes precedence and Bucket falls back to the connection.
+
+### Outputs
+
+- `payload` (object) includes `url`, `method`, `headers`, `expiresIn`, `bucket` and `key`. Upload part also includes `uploadId` and `partNumber`.
+- `operation` (string) is `GetObject`, `PutObject` or `UploadPart`.
+
+### Details
+
+Use the URL as returned and send the returned headers. For PUT, send raw bytes. Each link defaults to 900 seconds and expires earlier if the signing credentials expire. The storage service checks object availability when the client uses the GET URL.
+
+For multipart uploads, create the upload with QS3 S3. Collect the `ETag` for each uploaded part and pass them to `CompleteMultipartUpload` in part-number order. Browser uploads require CORS to allow PUT and expose `ETag`. Use a Catch node for validation and signing errors.
+</script>
+
+<script type="text/markdown" data-help-name="qs3-presign-upload">
+Creates a time-limited PUT URL for an object or one part of a multipart upload.
+
+### Inputs
+
+- `s3` (object) `Bucket` and `Key` may come from the message or editor fields. The message takes precedence and Bucket falls back to the connection. `PutObject` accepts an optional `ContentType`. `UploadPart` requires `UploadId` and integer `PartNumber` (1–10000).
+
+### Outputs
+
+- `payload` (object) `url`, `method`, `headers`, `expiresIn`, `bucket` and `key`. An `UploadPart` response also includes `uploadId` and `partNumber`.
+- `operation` (string) `PutObject` or `UploadPart`.
+
+### Details
+
+Send raw bytes to the URL using the returned method and headers. Keep the URL private and use it as returned. The default expiration is 900 seconds, and a temporary credential can expire sooner than the configured interval.
+
+For multipart uploads, use QS3 S3 to create the upload. Collect each part's `ETag` from its HTTP response and submit the list in part-number order to `CompleteMultipartUpload`. For browsers, allow PUT and expose `ETag` through CORS. Attach a Catch node to handle validation and signing errors.
+</script>
+
+
+<script type="text/markdown" data-help-name="qs3-presign-download">
+Creates a time-limited GET URL for an S3 object.
+
+### Inputs
+
+- `s3` (object) `Bucket` and `Key` override the editor fields. The editor accepts fixed values or message properties. Bucket then falls back to the connection.
+
+### Outputs
+
+- `payload` (object) `url`, `method` (GET), `headers`, `expiresIn`, `bucket` and `key`.
+- `operation` (string) `GetObject`.
+
+### Details
+
+The URL uses the signing endpoint and may be generated before checking whether the object exists. Use the URL as returned. The default expiration is 900 seconds, and a temporary credential can expire sooner. Attach a Catch node for validation and signing errors. The client receives object access errors when it uses the URL.
+</script>

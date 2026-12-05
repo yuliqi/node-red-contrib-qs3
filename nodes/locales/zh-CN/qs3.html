@@ -1,0 +1,113 @@
+<script type="text/markdown" data-help-name="qs3-config">
+为 S3 操作和预签名节点配置共享连接。
+
+### 详细说明
+
+**区域**应与存储桶的签名区域一致。**S3 API 地址**留空时使用 AWS SDK 的默认地址。连接 S3 兼容服务时，填写该服务的 API 地址。
+
+**寻址方式**同时作用于两个地址。**Automatic** 由 SDK 决定。**Path-style** 把存储桶放在 URL 路径中。**Virtual-hosted** 要求使用存储桶对应的域名，SDK 无法解析时进入 Catch。
+
+如果客户端使用另一个地址访问同一服务，请填写客户端可达的**签名地址**。留空时使用 S3 API 地址。客户端应原样使用节点返回的签名 URL。
+
+填写**默认存储桶**后，S3 操作和预签名节点可以复用该桶。消息里显式传入的 `msg.s3.Bucket` 优先生效。
+
+S3 API 使用私有 CA 签发的 HTTPS 证书时，在 **私有 CA 证书（PEM）** 粘贴 CA 证书。S3 API 地址的主机名须与服务端证书匹配。客户端打开签名链接时使用自己的信任设置。
+
+**忽略 HTTPS 证书验证**默认关闭。开启后，此连接的 S3 请求跳过证书链和主机名验证。
+
+使用静态凭据时，同时填写访问密钥 ID 和访问密钥。使用临时凭据时，一并填写会话令牌。所有凭据字段留空时，使用 AWS SDK 默认凭据链。
+可在节点表单填写固定值或选用消息属性。参数优先级为 `msg.s3`、节点表单、连接的默认存储桶。
+
+### 常见对象存储填写示例
+
+区域和桶名按厂商控制台填写。客户端与 Node-RED 共用一个地址时，**签名地址**留空。选择 **Virtual-hosted** 时，API 地址填写服务的基础域名，桶名另填在**默认存储桶**或节点参数中。
+
+- **AWS S3**。**S3 API 地址**留空，**区域**填实际桶所在区域，例如 `us-east-1`，**寻址方式**选 **Automatic**。可以使用 AWS SDK 默认凭据链。 [AWS S3 服务端点](https://docs.aws.amazon.com/general/latest/gr/s3.html)
+- **阿里云 OSS**。以华东 1（杭州）为例，**S3 API 地址**填 `https://s3.oss-cn-hangzhou.aliyuncs.com`，**区域**填 `cn-hangzhou`，**寻址方式**选 **Virtual-hosted**。使用 OSS 的 AccessKey ID 和 AccessKey Secret，并确认已开通 S3 兼容鉴权。中国内地公网数据访问可能要求绑定自定义域名，签发后请核对链接的主机名是否与桶绑定的域名一致。 [OSS 的 AWS SDK 配置](https://www.alibabacloud.com/help/en/oss/developer-reference/use-aws-sdks-to-access-oss)
+- **腾讯云 COS**。以广州为例，**S3 API 地址**填 `https://cos.ap-guangzhou.myqcloud.com`，**区域**填 `ap-guangzhou`，**寻址方式**选 **Virtual-hosted**。存储桶填包含 APPID 的完整名称，例如 `examplebucket-1250000000`。访问密钥 ID 和访问密钥分别填 COS 的 SecretId 和 SecretKey。 [COS 的 S3 兼容配置](https://cloud.tencent.com/document/product/436/41284)
+- **Cloudflare R2**。**S3 API 地址**填 `https://ACCOUNT_ID.r2.cloudflarestorage.com`，将 `ACCOUNT_ID` 换成实际账号 ID。**区域**填 `auto`，**寻址方式**选 **Automatic**，使用 R2 的 S3 API 凭据。预签名链接使用 R2 的 S3 API 域名，**签名地址**留空。 [R2 预签名链接](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
+- **RustFS**。**S3 API 地址**可填 `http://rustfs.internal:9000`，**区域**按服务设置填写，默认 `us-east-1`，**寻址方式**选 **Path-style**。如需公网直传，**签名地址**可填 `https://files.example.com` 等 HTTPS 代理地址，代理须保留原始 Host、路径和查询参数，并转发到同一套存储的 S3 API。 [RustFS S3 配置](https://docs.rustfs.com/en/administration/protocols/s3)
+</script>
+
+<script type="text/markdown" data-help-name="qs3-s3">
+执行 AWS SDK v3 的 S3 操作。
+
+### 输入
+
+- `s3`（对象）包含 AWS 命令参数，例如 `Bucket`、`Key` 或 `Prefix`。命令接受 `Bucket` 时，省略它会使用连接配置中的默认桶。
+- `payload`（任意类型）当 `PutObject` 或 `UploadPart` 未设置 `s3.Body` 时，节点会将该值转为 `Buffer` 作为请求体。
+
+### 输出
+
+- `payload`（对象或 `Buffer`）为 SDK 响应。执行 `GetObject` 时返回下载的字节。
+- `operation`（字符串）为选定的 S3 操作名。
+- `s3Metadata`（对象）包含 `GetObject` 返回的 `ContentType`、`ContentLength`、`LastModified`、`ETag` 和 `Metadata`。
+
+### 详细说明
+
+从分组菜单选择操作。其他操作可选择「自定义 SDK 命令」，输入省略 `Command` 后缀的 AWS 命令名。嵌套参数请使用对象或数组。使用 Catch 节点处理参数校验、SDK 调用和下载失败。
+
+常用参数可从节点表单读取固定值或消息属性。消息中的 `msg.s3` 优先，存储桶最后回退到连接配置。
+</script>
+
+<script type="text/markdown" data-help-name="qs3-presign">
+签发限时链接，供客户端直接下载对象、上传整对象或上传单个分片。
+
+### 输入
+
+- 下载（GET）需要 `Bucket` 和 `Key`。
+- 整对象上传（PUT）还可指定 `ContentType`。
+- 分片上传（PUT）还需要 `UploadId` 和 1 至 10000 之间的整数 `PartNumber`。
+
+可通过 `msg.s3` 传值，或在表单填写固定值和消息属性。消息优先，存储桶最后回退到连接配置。
+
+### 输出
+
+- `payload`（对象）包含 `url`、`method`、`headers`、`expiresIn`、`bucket` 和 `key`。分片上传还返回 `uploadId` 和 `partNumber`。
+- `operation`（字符串）为 `GetObject`、`PutObject` 或 `UploadPart`。
+
+### 详细说明
+
+按原样使用返回的链接及请求头，PUT 时发送原始文件字节。默认有效期为 900 秒，临时凭据提前到期时链接也会提前失效。下载时由存储服务检查对象是否存在。
+
+分片上传先用 QS3 存储操作节点创建会话。客户端保存每片 PUT 返回的 `ETag`，按编号升序传给 `CompleteMultipartUpload`。浏览器直传需要存储服务的 CORS 允许 PUT 并暴露 `ETag`。使用 Catch 节点处理参数校验和签名失败。
+</script>
+
+<script type="text/markdown" data-help-name="qs3-presign-upload">
+签发限时 PUT 链接，供客户端直接上传对象或单个分片。
+
+### 输入
+
+- `s3`（对象）需要 `Key`。`Bucket` 省略时使用连接配置中的默认桶。`PutObject` 可选填 `ContentType`。`UploadPart` 还需要 `UploadId` 和 1 至 10000 之间的整数 `PartNumber`。
+
+### 输出
+
+- `payload`（对象）包含 `url`、`method`、`headers`、`expiresIn`、`bucket` 和 `key`。`UploadPart` 还会返回 `uploadId` 和 `partNumber`。
+- `operation`（字符串）为 `PutObject` 或 `UploadPart`。
+
+### 详细说明
+
+使用返回的请求方法和请求头，把原始文件字节发往签名 URL。保持 URL 原样并限制其分发。默认有效期为 900 秒。如果临时凭据提前到期，链接也会提前失效。
+
+分片上传先通过 QS3 存储操作节点创建会话。客户端保存每片 PUT 响应中的 `ETag`，按分片号升序传给 `CompleteMultipartUpload`。浏览器直传时，存储服务的 CORS 配置应允许 `PUT` 并暴露 `ETag`。使用 Catch 节点处理参数校验和签名失败。
+
+常用参数可从节点表单读取固定值或消息属性。消息中的 `msg.s3` 优先，存储桶最后回退到连接配置。
+</script>
+
+
+<script type="text/markdown" data-help-name="qs3-presign-download">
+为指定对象签发限时 GET 下载链接。
+
+### 输入
+
+- `s3`（对象）其中的 `Bucket` 和 `Key` 优先于表单。表单可设固定值或消息属性，存储桶最后回退到连接配置。
+
+### 输出
+
+- `payload`（对象）包含 `url`、`method`（GET）、`headers`、`expiresIn`、`bucket` 和 `key`。
+- `operation`（字符串）固定为 `GetObject`。
+
+### 说明
+
+链接使用配置的签名地址。签发时无需读取对象，客户端使用链接时由存储端检查对象是否存在及访问权限。按原样使用链接。有效期默认 900 秒，临时凭据提前失效时链接也会提前失效。用 Catch 节点处理参数校验和签名错误。
+</script>

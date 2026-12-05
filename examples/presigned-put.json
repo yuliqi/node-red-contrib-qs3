@@ -1,0 +1,152 @@
+[
+  {
+    "id": "qs3-put-demo-tab",
+    "type": "tab",
+    "label": "QS3 single PUT",
+    "disabled": false,
+    "info": "Configure the RustFS demo connection and set its Default bucket. Click Sign PUT and use the Debug result to send raw bytes with PUT and the returned headers. Click Read uploaded object to verify the bytes. The Debug sidebar displays the temporary upload URL."
+  },
+  {
+    "id": "qs3-put-demo-config",
+    "type": "qs3-config",
+    "name": "RustFS demo",
+    "region": "us-east-1",
+    "endpoint": "https://s3.example.invalid",
+    "presignEndpoint": "",
+    "addressingStyle": "path",
+    "bucket": "qs3-demo"
+  },
+  {
+    "id": "qs3-put-demo-notes",
+    "type": "comment",
+    "z": "qs3-put-demo-tab",
+    "name": "Setup and upload steps",
+    "info": "Configure the RustFS demo connection and set its Default bucket. Click Sign PUT and use the Debug result to send raw bytes with PUT and the returned headers. Click Read uploaded object to verify the bytes. The Debug sidebar displays the temporary upload URL.",
+    "x": 200,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "qs3-put-demo-inject-0",
+    "type": "inject",
+    "z": "qs3-put-demo-tab",
+    "name": "Sign PUT",
+    "props": [
+      {
+        "p": "s3",
+        "v": "{\"Key\":\"qs3-demo/single.txt\",\"ContentType\":\"text/plain\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "x": 200,
+    "y": 100,
+    "wires": [
+      [
+        "qs3-put-demo-operation-0"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-put-demo-operation-0",
+    "type": "qs3-presign",
+    "z": "qs3-put-demo-tab",
+    "name": "",
+    "connection": "qs3-put-demo-config",
+    "operation": "PutObject",
+    "expiresIn": 900,
+    "x": 460,
+    "y": 100,
+    "wires": [
+      [
+        "qs3-put-demo-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-put-demo-inject-1",
+    "type": "inject",
+    "z": "qs3-put-demo-tab",
+    "name": "Read uploaded object",
+    "props": [
+      {
+        "p": "s3",
+        "v": "{\"Key\":\"qs3-demo/single.txt\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "x": 200,
+    "y": 160,
+    "wires": [
+      [
+        "qs3-put-demo-operation-1"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-put-demo-operation-1",
+    "type": "qs3-s3",
+    "z": "qs3-put-demo-tab",
+    "name": "",
+    "connection": "qs3-put-demo-config",
+    "operation": "GetObject",
+    "x": 460,
+    "y": 160,
+    "wires": [
+      [
+        "qs3-put-demo-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-put-demo-result",
+    "type": "debug",
+    "z": "qs3-put-demo-tab",
+    "name": "Result",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 720,
+    "y": 100,
+    "wires": []
+  },
+  {
+    "id": "qs3-put-demo-catch",
+    "type": "catch",
+    "z": "qs3-put-demo-tab",
+    "name": "",
+    "scope": [
+      "qs3-put-demo-operation-0",
+      "qs3-put-demo-operation-1"
+    ],
+    "uncaught": false,
+    "x": 460,
+    "y": 220,
+    "wires": [
+      [
+        "qs3-put-demo-error"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-put-demo-error",
+    "type": "debug",
+    "z": "qs3-put-demo-tab",
+    "name": "Error",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "error",
+    "targetType": "msg",
+    "x": 720,
+    "y": 220,
+    "wires": []
+  }
+]

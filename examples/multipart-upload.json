@@ -1,0 +1,304 @@
+[
+  {
+    "id": "qs3-parts-demo-tab",
+    "type": "tab",
+    "label": "QS3 multipart",
+    "disabled": false,
+    "info": "Configure the RustFS demo connection and set its Default bucket. Click Create upload, then copy its UploadId to the part signing, listing, completion and cancellation inputs. Sign and PUT each part, editing PartNumber for subsequent parts. In Complete upload, replace the parts array with the ETag from each successful PUT, in ascending part order. Use Abort upload on a separate or abandoned session. The Debug sidebar displays temporary upload URLs."
+  },
+  {
+    "id": "qs3-parts-demo-config",
+    "type": "qs3-config",
+    "name": "RustFS demo",
+    "region": "us-east-1",
+    "endpoint": "https://s3.example.invalid",
+    "presignEndpoint": "",
+    "addressingStyle": "path",
+    "bucket": "qs3-demo"
+  },
+  {
+    "id": "qs3-parts-demo-notes",
+    "type": "comment",
+    "z": "qs3-parts-demo-tab",
+    "name": "Setup and upload steps",
+    "info": "Configure the RustFS demo connection and set its Default bucket. Click Create upload, then copy its UploadId to the part signing, listing, completion and cancellation inputs. Sign and PUT each part, editing PartNumber for subsequent parts. In Complete upload, replace the parts array with the ETag from each successful PUT, in ascending part order. Use Abort upload on a separate or abandoned session. The Debug sidebar displays temporary upload URLs.",
+    "x": 200,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "qs3-parts-demo-inject-0",
+    "type": "inject",
+    "z": "qs3-parts-demo-tab",
+    "name": "Create upload",
+    "props": [
+      {
+        "p": "s3",
+        "v": "{\"Key\":\"qs3-demo/multipart.bin\",\"ContentType\":\"application/octet-stream\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "x": 200,
+    "y": 100,
+    "wires": [
+      [
+        "qs3-parts-demo-operation-0"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-operation-0",
+    "type": "qs3-s3",
+    "z": "qs3-parts-demo-tab",
+    "name": "",
+    "connection": "qs3-parts-demo-config",
+    "operation": "CreateMultipartUpload",
+    "x": 460,
+    "y": 100,
+    "wires": [
+      [
+        "qs3-parts-demo-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-inject-1",
+    "type": "inject",
+    "z": "qs3-parts-demo-tab",
+    "name": "Sign one part",
+    "props": [
+      {
+        "p": "s3",
+        "v": "{\"Key\":\"qs3-demo/multipart.bin\",\"UploadId\":\"REPLACE_WITH_UPLOAD_ID\",\"PartNumber\":1}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "x": 200,
+    "y": 160,
+    "wires": [
+      [
+        "qs3-parts-demo-operation-1"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-operation-1",
+    "type": "qs3-presign",
+    "z": "qs3-parts-demo-tab",
+    "name": "",
+    "connection": "qs3-parts-demo-config",
+    "operation": "UploadPart",
+    "expiresIn": 900,
+    "x": 460,
+    "y": 160,
+    "wires": [
+      [
+        "qs3-parts-demo-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-inject-2",
+    "type": "inject",
+    "z": "qs3-parts-demo-tab",
+    "name": "List uploaded parts",
+    "props": [
+      {
+        "p": "s3",
+        "v": "{\"Key\":\"qs3-demo/multipart.bin\",\"UploadId\":\"REPLACE_WITH_UPLOAD_ID\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "x": 200,
+    "y": 220,
+    "wires": [
+      [
+        "qs3-parts-demo-operation-2"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-operation-2",
+    "type": "qs3-s3",
+    "z": "qs3-parts-demo-tab",
+    "name": "",
+    "connection": "qs3-parts-demo-config",
+    "operation": "ListParts",
+    "x": 460,
+    "y": 220,
+    "wires": [
+      [
+        "qs3-parts-demo-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-inject-3",
+    "type": "inject",
+    "z": "qs3-parts-demo-tab",
+    "name": "Complete upload",
+    "props": [
+      {
+        "p": "s3",
+        "v": "{\"Key\":\"qs3-demo/multipart.bin\",\"UploadId\":\"REPLACE_WITH_UPLOAD_ID\",\"MultipartUpload\":{\"Parts\":[{\"PartNumber\":1,\"ETag\":\"\\\"REPLACE_WITH_ETAG\\\"\"}]}}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "x": 200,
+    "y": 280,
+    "wires": [
+      [
+        "qs3-parts-demo-operation-3"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-operation-3",
+    "type": "qs3-s3",
+    "z": "qs3-parts-demo-tab",
+    "name": "",
+    "connection": "qs3-parts-demo-config",
+    "operation": "CompleteMultipartUpload",
+    "x": 460,
+    "y": 280,
+    "wires": [
+      [
+        "qs3-parts-demo-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-inject-4",
+    "type": "inject",
+    "z": "qs3-parts-demo-tab",
+    "name": "Abort upload",
+    "props": [
+      {
+        "p": "s3",
+        "v": "{\"Key\":\"qs3-demo/multipart.bin\",\"UploadId\":\"REPLACE_WITH_UPLOAD_ID\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "x": 200,
+    "y": 340,
+    "wires": [
+      [
+        "qs3-parts-demo-operation-4"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-operation-4",
+    "type": "qs3-s3",
+    "z": "qs3-parts-demo-tab",
+    "name": "",
+    "connection": "qs3-parts-demo-config",
+    "operation": "AbortMultipartUpload",
+    "x": 460,
+    "y": 340,
+    "wires": [
+      [
+        "qs3-parts-demo-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-inject-5",
+    "type": "inject",
+    "z": "qs3-parts-demo-tab",
+    "name": "Read uploaded object",
+    "props": [
+      {
+        "p": "s3",
+        "v": "{\"Key\":\"qs3-demo/multipart.bin\"}",
+        "vt": "json"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "x": 200,
+    "y": 400,
+    "wires": [
+      [
+        "qs3-parts-demo-operation-5"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-operation-5",
+    "type": "qs3-s3",
+    "z": "qs3-parts-demo-tab",
+    "name": "",
+    "connection": "qs3-parts-demo-config",
+    "operation": "GetObject",
+    "x": 460,
+    "y": 400,
+    "wires": [
+      [
+        "qs3-parts-demo-result"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-result",
+    "type": "debug",
+    "z": "qs3-parts-demo-tab",
+    "name": "Result",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 720,
+    "y": 100,
+    "wires": []
+  },
+  {
+    "id": "qs3-parts-demo-catch",
+    "type": "catch",
+    "z": "qs3-parts-demo-tab",
+    "name": "",
+    "scope": [
+      "qs3-parts-demo-operation-0",
+      "qs3-parts-demo-operation-1",
+      "qs3-parts-demo-operation-2",
+      "qs3-parts-demo-operation-3",
+      "qs3-parts-demo-operation-4",
+      "qs3-parts-demo-operation-5"
+    ],
+    "uncaught": false,
+    "x": 460,
+    "y": 460,
+    "wires": [
+      [
+        "qs3-parts-demo-error"
+      ]
+    ]
+  },
+  {
+    "id": "qs3-parts-demo-error",
+    "type": "debug",
+    "z": "qs3-parts-demo-tab",
+    "name": "Error",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "error",
+    "targetType": "msg",
+    "x": 720,
+    "y": 460,
+    "wires": []
+  }
+]
